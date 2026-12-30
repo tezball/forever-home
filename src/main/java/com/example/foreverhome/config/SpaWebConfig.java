@@ -31,8 +31,9 @@ public class SpaWebConfig implements WebMvcConfigurer {
                         return resource;
                     }
 
-                    // Don't forward API or actuator requests to index.html
-                    if (resourcePath.startsWith("api/") || resourcePath.startsWith("actuator/")) {
+                    // Don't forward API, actuator, or stored image requests to index.html
+                    if (resourcePath.startsWith("api/") || resourcePath.startsWith("actuator/")
+                            || resourcePath.startsWith("forever-home-images/")) {
                         return null;
                     }
 
