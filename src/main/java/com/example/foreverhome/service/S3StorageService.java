@@ -5,66 +5,60 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
-import software.amazon.awssdk.core.sync.RequestBody;
-import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
-import software.amazon.awssdk.services.s3.model.GetObjectRequest;
-import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
-import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
-import software.amazon.awssdk.services.s3.model.PutObjectRequest;
-import software.amazon.awssdk.services.s3.model.S3Exception;
-import software.amazon.awssdk.services.s3.presigner.S3Presigner;
-import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 
 import java.io.IOException;
-import java.time.Duration;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Service for storing and retrieving files from S3 (or LocalStack in development).
+ * Stores uploaded images on the local filesystem, the same way IslandStay keeps photos
+ * on a compose volume and serves them from the app.
  *
- * Key design decisions:
- * - Returns S3 keys (not URLs) from upload operations for environment independence
- * - URLs are constructed dynamically based on current endpoint configuration
- * - Supports both LocalStack (dev) and AWS S3 (prod) transparently
+ * Callers still use storage keys (for example {@code pets/{microchip}/1.jpg}). Public URLs
+ * are built from {@code app.base-url} and {@code app.photos.public-path}.
  */
 @Service
 public class S3StorageService {
 
     private static final Logger logger = LoggerFactory.getLogger(S3StorageService.class);
-    private static final Duration PRESIGNED_URL_DURATION = Duration.ofHours(1);
+    private static final String BUCKET_NAME = "forever-home-images";
 
-    private final S3Client s3Client;
-    private final S3Presigner s3Presigner;
-    private final String bucketName;
-    private final String awsEndpoint;
+    private final Path photosDir;
+    private final String publicBaseUrl;
+    private final String publicPath;
     private final long maxFileSize;
     private final List<String> allowedContentTypes;
 
     public S3StorageService(
-            S3Client s3Client,
-            S3Presigner s3Presigner,
-            @Value("${aws.s3.bucket}") String bucketName,
-            @Value("${aws.endpoint:}") String awsEndpoint,
+            @Value("${app.photos.dir:./data/photos}") String photosDir,
+            @Value("${app.base-url:http://localhost:8080}") String baseUrl,
+            @Value("${app.photos.public-path:/forever-home-images}") String publicPath,
             @Value("${aws.s3.max-file-size:5242880}") long maxFileSize,
             @Value("${aws.s3.allowed-content-types:image/jpeg,image/png,image/gif,image/webp}") String allowedContentTypes) {
-        this.s3Client = s3Client;
-        this.s3Presigner = s3Presigner;
-        this.bucketName = bucketName;
-        this.awsEndpoint = awsEndpoint;
+        this.photosDir = Path.of(photosDir).toAbsolutePath().normalize();
+        this.publicBaseUrl = trimTrailingSlash(baseUrl);
+        this.publicPath = normalizePublicPath(publicPath);
         this.maxFileSize = maxFileSize;
         this.allowedContentTypes = Arrays.asList(allowedContentTypes.split(","));
+        try {
+            Files.createDirectories(this.photosDir);
+        } catch (IOException e) {
+            throw new StorageException("Failed to create photo directory " + this.photosDir, e);
+        }
+        logger.info("Filesystem image storage directory: {}", this.photosDir);
     }
 
     /**
-     * Uploads a file to S3 and returns the S3 key (not the full URL).
-     * The key can be used with {@link #getPublicUrl(String)} to construct a URL.
+     * Uploads a file and returns the storage key (not the full URL).
      *
      * @param file   the file to upload
-     * @param folder the folder path within the bucket (e.g., "pets/{petId}")
-     * @return the S3 key for the uploaded file
+     * @param folder the folder path (e.g., "pets/{petId}")
+     * @return the storage key for the uploaded file
      * @throws StorageException if the upload fails
      */
     public String uploadFile(MultipartFile file, String folder) {
@@ -77,45 +71,40 @@ public class S3StorageService {
     }
 
     /**
-     * Uploads a file to S3 with a specific key (not the full URL).
-     * The key can be used with {@link #getPublicUrl(String)} to construct a URL.
+     * Uploads a file with a specific key (not the full URL).
      *
      * @param file the file to upload
-     * @param key  the full S3 key (e.g., "pets/CHIP123/1.jpg")
-     * @return the S3 key for the uploaded file
+     * @param key  the full storage key (e.g., "pets/CHIP123/1.jpg")
+     * @return the storage key for the uploaded file
      * @throws StorageException if the upload fails
      */
     public String uploadFileWithKey(MultipartFile file, String key) {
         validateFile(file);
+        Path target = resolveKey(key);
 
         try {
-            logger.info("Uploading file to S3: bucket={}, key={}, contentType={}, size={}",
-                    bucketName, key, file.getContentType(), file.getSize());
+            logger.info("Storing image on disk: key={}, contentType={}, size={}",
+                    key, file.getContentType(), file.getSize());
 
-            PutObjectRequest putRequest = PutObjectRequest.builder()
-                    .bucket(bucketName)
-                    .key(key)
-                    .contentType(file.getContentType())
-                    .build();
+            Files.createDirectories(target.getParent());
+            Path partial = target.resolveSibling(target.getFileName() + ".part");
+            try (InputStream in = file.getInputStream()) {
+                Files.copy(in, partial, StandardCopyOption.REPLACE_EXISTING);
+            }
+            Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 
-            s3Client.putObject(putRequest, RequestBody.fromInputStream(file.getInputStream(), file.getSize()));
-
-            logger.info("Successfully uploaded file to S3: key={}", key);
+            logger.info("Successfully stored image: key={}", key);
             return key;
-        } catch (S3Exception e) {
-            logger.error("S3 error uploading file: statusCode={}, awsErrorCode={}, message={}",
-                    e.statusCode(), e.awsErrorDetails().errorCode(), e.awsErrorDetails().errorMessage(), e);
-            throw new StorageException("Failed to upload file to S3: " + e.awsErrorDetails().errorMessage(), e);
         } catch (IOException e) {
-            logger.error("IO error uploading file", e);
+            logger.error("IO error storing file: key={}", key, e);
             throw new StorageException("Failed to upload file", e);
         }
     }
 
     /**
-     * Deletes a file from S3 using its key.
+     * Deletes a stored file using its key.
      *
-     * @param s3Key the S3 key of the file to delete
+     * @param s3Key the storage key of the file to delete
      */
     public void deleteFile(String s3Key) {
         if (s3Key == null || s3Key.isBlank()) {
@@ -124,91 +113,83 @@ public class S3StorageService {
         }
 
         try {
-            logger.info("Deleting file from S3: bucket={}, key={}", bucketName, s3Key);
-
-            DeleteObjectRequest deleteRequest = DeleteObjectRequest.builder()
-                    .bucket(bucketName)
-                    .key(s3Key)
-                    .build();
-
-            s3Client.deleteObject(deleteRequest);
-            logger.info("Successfully deleted file from S3: key={}", s3Key);
-        } catch (S3Exception e) {
-            logger.error("S3 error deleting file: key={}, statusCode={}, message={}",
-                    s3Key, e.statusCode(), e.awsErrorDetails().errorMessage(), e);
-            throw new StorageException("Failed to delete file from S3: " + e.awsErrorDetails().errorMessage(), e);
+            Path target = resolveKey(s3Key);
+            logger.info("Deleting image from disk: key={}", s3Key);
+            Files.deleteIfExists(target);
+            logger.info("Successfully deleted image: key={}", s3Key);
+        } catch (IOException e) {
+            logger.error("IO error deleting file: key={}", s3Key, e);
+            throw new StorageException("Failed to delete file", e);
         }
     }
 
     /**
-     * Constructs a URL for an S3 key based on the current environment configuration.
-     * For LocalStack, returns a direct URL. For AWS S3, returns a presigned URL.
+     * Constructs a public URL for a stored key.
      *
-     * @param s3Key the S3 key
+     * @param s3Key the storage key
      * @return the URL for accessing the file
      */
     public String getPublicUrl(String s3Key) {
         if (s3Key == null || s3Key.isBlank()) {
             return null;
         }
-
-        if (awsEndpoint != null && !awsEndpoint.isBlank()) {
-            // LocalStack URL format: http://localhost:4566/bucket/key
-            return awsEndpoint + "/" + bucketName + "/" + s3Key;
-        }
-
-        // AWS S3: Generate presigned URL (required for private buckets)
-        try {
-            GetObjectRequest getObjectRequest = GetObjectRequest.builder()
-                    .bucket(bucketName)
-                    .key(s3Key)
-                    .build();
-
-            GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
-                    .signatureDuration(PRESIGNED_URL_DURATION)
-                    .getObjectRequest(getObjectRequest)
-                    .build();
-
-            return s3Presigner.presignGetObject(presignRequest).url().toString();
-        } catch (S3Exception e) {
-            logger.error("Failed to generate presigned URL for key {}: {}", s3Key, e.getMessage());
-            return null;
-        }
+        return publicBaseUrl + publicPath + "/" + s3Key;
     }
 
     /**
-     * Checks if a file exists in S3.
+     * Checks if a file exists on disk.
      *
-     * @param s3Key the S3 key to check
+     * @param s3Key the storage key to check
      * @return true if the file exists, false otherwise
      */
     public boolean fileExists(String s3Key) {
         if (s3Key == null || s3Key.isBlank()) {
             return false;
         }
-
         try {
-            HeadObjectRequest headRequest = HeadObjectRequest.builder()
-                    .bucket(bucketName)
-                    .key(s3Key)
-                    .build();
-            s3Client.headObject(headRequest);
-            return true;
-        } catch (NoSuchKeyException e) {
-            return false;
-        } catch (S3Exception e) {
+            return Files.isRegularFile(resolveKey(s3Key));
+        } catch (StorageException e) {
             logger.warn("Error checking if file exists: key={}, error={}", s3Key, e.getMessage());
             return false;
         }
     }
 
     /**
-     * Gets the bucket name being used.
+     * Resolves a storage key to a file under the photos directory.
      *
-     * @return the S3 bucket name
+     * @param key the storage key
+     * @return the absolute file path
+     */
+    public Path resolveKey(String key) {
+        if (key == null || key.isBlank()) {
+            throw new StorageException("Storage key is empty");
+        }
+        String normalizedKey = key.replace('\\', '/');
+        if (normalizedKey.startsWith("/") || normalizedKey.contains("..")) {
+            throw new StorageException("Invalid storage key");
+        }
+        Path resolved = photosDir.resolve(normalizedKey).normalize();
+        if (!resolved.startsWith(photosDir)) {
+            throw new StorageException("Invalid storage key");
+        }
+        return resolved;
+    }
+
+    public Path getPhotosDir() {
+        return photosDir;
+    }
+
+    public String getPublicPath() {
+        return publicPath;
+    }
+
+    /**
+     * Gets the public path prefix formerly used as the S3 bucket name.
+     *
+     * @return forever-home-images
      */
     public String getBucketName() {
-        return bucketName;
+        return BUCKET_NAME;
     }
 
     private void validateFile(MultipartFile file) {
@@ -280,6 +261,21 @@ public class S3StorageService {
             return "";
         }
         return filename.substring(filename.lastIndexOf("."));
+    }
+
+    private static String trimTrailingSlash(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+    }
+
+    private static String normalizePublicPath(String publicPath) {
+        if (publicPath == null || publicPath.isBlank()) {
+            return "/forever-home-images";
+        }
+        String path = publicPath.startsWith("/") ? publicPath : "/" + publicPath;
+        return path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
     }
 
     public static class StorageException extends RuntimeException {
