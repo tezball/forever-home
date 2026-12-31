@@ -102,6 +102,43 @@ public class S3StorageService {
     }
 
     /**
+     * Validates an incoming upload against size and type limits without storing it.
+     * Pet photo processing uses this so the 5MB cap still applies to the original file.
+     */
+    public void assertValidUpload(MultipartFile file) {
+        validateFile(file);
+    }
+
+    /**
+     * Stores already-processed image bytes at the given key.
+     *
+     * @param bytes image bytes to write
+     * @param key   the full storage key (e.g., "pets/CHIP123/1.jpg")
+     * @return the storage key
+     */
+    public String storeBytes(byte[] bytes, String key) {
+        if (bytes == null || bytes.length == 0) {
+            throw new StorageException("File is empty");
+        }
+        if (bytes.length > maxFileSize) {
+            throw new StorageException("File size exceeds maximum allowed size of " + (maxFileSize / 1024 / 1024) + "MB");
+        }
+        Path target = resolveKey(key);
+        try {
+            logger.info("Storing processed image on disk: key={}, size={}", key, bytes.length);
+            Files.createDirectories(target.getParent());
+            Path partial = target.resolveSibling(target.getFileName() + ".part");
+            Files.write(partial, bytes);
+            Files.move(partial, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            logger.info("Successfully stored image: key={}", key);
+            return key;
+        } catch (IOException e) {
+            logger.error("IO error storing file: key={}", key, e);
+            throw new StorageException("Failed to upload file", e);
+        }
+    }
+
+    /**
      * Deletes a stored file using its key.
      *
      * @param s3Key the storage key of the file to delete
