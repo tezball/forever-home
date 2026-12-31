@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 
@@ -33,17 +34,20 @@ public class PetImageService {
     private final FosterRepository fosterRepository;
     private final RescueOrganizationRepository rescueOrganizationRepository;
     private final S3StorageService storageService;
+    private final PetPhotoProcessor petPhotoProcessor;
 
     public PetImageService(PetImageRepository petImageRepository,
                            PetRepository petRepository,
                            FosterRepository fosterRepository,
                            RescueOrganizationRepository rescueOrganizationRepository,
-                           S3StorageService storageService) {
+                           S3StorageService storageService,
+                           PetPhotoProcessor petPhotoProcessor) {
         this.petImageRepository = petImageRepository;
         this.petRepository = petRepository;
         this.fosterRepository = fosterRepository;
         this.rescueOrganizationRepository = rescueOrganizationRepository;
         this.storageService = storageService;
+        this.petPhotoProcessor = petPhotoProcessor;
     }
 
     @Transactional(readOnly = true)
@@ -71,12 +75,22 @@ public class PetImageService {
             );
         }
 
-        // Sanitize microchip ID and validate file extension for security
+        // Sanitize microchip ID and validate the original filename extension.
+        // Stored pet photos are always web-sized JPEGs, so the key uses .jpg.
         String sanitizedMicrochipId = sanitizeMicrochipId(pet.getMicrochipId());
-        String extension = getValidatedFileExtension(file.getOriginalFilename());
+        getValidatedFileExtension(file.getOriginalFilename());
+        storageService.assertValidUpload(file);
+
+        byte[] webJpeg;
+        try {
+            webJpeg = petPhotoProcessor.toWebJpeg(file.getBytes());
+        } catch (IOException e) {
+            throw new S3StorageService.StorageException("Failed to read uploaded image", e);
+        }
+
         int imageNumber = currentCount + 1;
-        String s3Key = PET_IMAGES_FOLDER + "/" + sanitizedMicrochipId + "/" + imageNumber + extension;
-        storageService.uploadFileWithKey(file, s3Key);
+        String s3Key = PET_IMAGES_FOLDER + "/" + sanitizedMicrochipId + "/" + imageNumber + ".jpg";
+        storageService.storeBytes(webJpeg, s3Key);
 
         boolean isPrimary = currentCount == 0;
         int displayOrder = currentCount;

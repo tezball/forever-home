@@ -57,11 +57,14 @@ class PetImageServiceTest {
     @Mock
     private S3StorageService storageService;
 
+    @Mock
+    private PetPhotoProcessor petPhotoProcessor;
+
     private PetImageService petImageService;
 
     @BeforeEach
     void setUp() {
-        petImageService = new PetImageService(petImageRepository, petRepository, fosterRepository, rescueOrganizationRepository, storageService);
+        petImageService = new PetImageService(petImageRepository, petRepository, fosterRepository, rescueOrganizationRepository, storageService, petPhotoProcessor);
     }
 
     @Nested
@@ -148,13 +151,16 @@ class PetImageServiceTest {
                 return img;
             });
             when(storageService.getPublicUrl(anyString())).thenReturn("https://s3.example.com/image.jpg");
+            when(petPhotoProcessor.toWebJpeg(any())).thenReturn(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
 
             // When
             PetImageDto result = petImageService.uploadImage(petId, userId, file);
 
             // Then
             assertThat(result).isNotNull();
-            verify(storageService).uploadFileWithKey(eq(file), contains("pets/MICRO123/1.jpg"));
+            verify(storageService).assertValidUpload(file);
+            verify(petPhotoProcessor).toWebJpeg(any());
+            verify(storageService).storeBytes(any(), contains("pets/MICRO123/1.jpg"));
 
             ArgumentCaptor<PetImage> captor = ArgumentCaptor.forClass(PetImage.class);
             verify(petImageRepository).save(captor.capture());
@@ -240,6 +246,7 @@ class PetImageServiceTest {
                 return img;
             });
             when(storageService.getPublicUrl(anyString())).thenReturn("https://s3.example.com/image.jpg");
+            when(petPhotoProcessor.toWebJpeg(any())).thenReturn(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
 
             // When
             petImageService.uploadImage(petId, userId, file);
@@ -249,6 +256,33 @@ class PetImageServiceTest {
             verify(petImageRepository).save(captor.capture());
             assertThat(captor.getValue().isPrimary()).isFalse();
             assertThat(captor.getValue().getDisplayOrder()).isEqualTo(1);
+            verify(storageService).storeBytes(any(), contains("pets/MICRO123/2.jpg"));
+        }
+
+        @Test
+        @DisplayName("given png upload, when uploadImage, then stores a web jpeg key")
+        void givenPngUpload_whenUploadImage_thenStoresWebJpegKey() {
+            UUID petId = UUID.randomUUID();
+            UUID userId = UUID.randomUUID();
+            UUID fosterId = UUID.randomUUID();
+            Pet pet = createPet(petId, fosterId);
+            Foster foster = createFoster(userId, fosterId);
+            MultipartFile file = new MockMultipartFile("file", "image.png", "image/png", "png data".getBytes());
+
+            when(petRepository.findById(petId)).thenReturn(Optional.of(pet));
+            when(fosterRepository.findByUserId(userId)).thenReturn(Optional.of(foster));
+            when(petImageRepository.countByPetId(petId)).thenReturn(0);
+            when(petImageRepository.save(any(PetImage.class))).thenAnswer(inv -> {
+                PetImage img = inv.getArgument(0);
+                setId(img, UUID.randomUUID());
+                return img;
+            });
+            when(storageService.getPublicUrl(anyString())).thenReturn("https://s3.example.com/image.jpg");
+            when(petPhotoProcessor.toWebJpeg(any())).thenReturn(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
+
+            petImageService.uploadImage(petId, userId, file);
+
+            verify(storageService).storeBytes(any(), eq("pets/MICRO123/1.jpg"));
         }
     }
 
