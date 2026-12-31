@@ -68,7 +68,7 @@ public class AdoptionService {
 
         Pet pet = findPetOrThrow(petId);
 
-        if (pet.getStatus() != PetStatus.AVAILABLE) {
+        if (!pet.isOpenForApplications()) {
             throw new InvalidStatusTransitionException("Pet is not available for adoption");
         }
 

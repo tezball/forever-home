@@ -218,7 +218,9 @@ class FavoriteControllerTest {
                 Instant.now(),
                 List.of(),
                 null,
-                null
+                null,
+                false,
+                false
         );
     }
 }

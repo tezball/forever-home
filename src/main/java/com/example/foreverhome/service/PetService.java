@@ -199,7 +199,7 @@ public class PetService {
 
     @Transactional(readOnly = true)
     public List<PetDto> getAvailablePets() {
-        return petRepository.findByStatus(PetStatus.AVAILABLE).stream()
+        return petRepository.findAllPubliclyVisible().stream()
                 .map(this::toPetDtoWithImages)
                 .toList();
     }
@@ -253,7 +253,7 @@ public class PetService {
                 .map(this::toPetDtoWithImages)
                 .toList();
 
-        long total = petRepository.countByStatus(PetStatus.AVAILABLE);
+        long total = petRepository.countPubliclyVisible();
 
         return PagedResponse.of(pets, page, size, total);
     }
@@ -304,25 +304,17 @@ public class PetService {
      */
     @Transactional(readOnly = true)
     public List<PetDto> getPendingVetPetsForVet(UUID vetUserId) {
-        // Get all rescue orgs that have approved this vet
-        List<UUID> approvedRescueOrgIds = vetApprovalService.getRescueOrgsForVet(vetUserId)
-                .stream()
-                .map(org -> org.getId())
-                .toList();
+        vetRepository.findByUserId(vetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vet profile", "userId: " + vetUserId));
 
-        if (approvedRescueOrgIds.isEmpty()) {
-            return List.of();
-        }
-
-        // Find all PENDING_VET pets from those rescue orgs
-        return petRepository.findByStatusAndRescueOrgIdIn(PetStatus.PENDING_VET, approvedRescueOrgIds)
+        return petRepository.findListedPetsAwaitingVetApproval()
                 .stream()
                 .map(pet -> {
                     List<String> imageUrls = petImageRepository.findByPetIdOrderByDisplayOrder(pet.getId())
                             .stream()
                             .map(img -> storageService.getPublicUrl(img.getS3Key()))
                             .toList();
-                    return PetDto.fromForVet(pet, imageUrls, true); // All pending pets can be signed off
+                    return PetDto.fromForVet(pet, imageUrls, true);
                 })
                 .toList();
     }
@@ -479,31 +471,30 @@ public class PetService {
     public PetDto signOffByVet(UUID petId, UUID vetUserId, VetSignOffRequest request) {
         Pet pet = findPetOrThrow(petId);
 
-        if (!pet.canTransitionTo(PetStatus.AVAILABLE)) {
-            throw new InvalidStatusTransitionException(
-                    pet.getStatus().name(), PetStatus.AVAILABLE.name()
-            );
+        if (!pet.isPubliclyVisible()) {
+            throw new InvalidStatusTransitionException("Pet is not listed for approval");
         }
 
         // Get the Vet entity to record in the sign-off
         Vet vet = vetRepository.findByUserId(vetUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vet profile", "userId: " + vetUserId));
 
-        // Create and save VetSignOff record
-        VetSignOff signOff = VetSignOff.create(
-                petId,
-                vet.getId(),
-                LocalDate.now(), // neutered date - using today as the confirmation date
-                HealthStatus.GOOD, // all sign-offs are GOOD since we validate isHealthy=true
-                request.healthNotes()
-        );
-        vetSignOffRepository.save(signOff);
+        if (!vetSignOffRepository.existsByPetId(petId)) {
+            VetSignOff signOff = VetSignOff.create(
+                    petId,
+                    vet.getId(),
+                    LocalDate.now(),
+                    HealthStatus.GOOD,
+                    request.healthNotes()
+            );
+            vetSignOffRepository.save(signOff);
+        }
 
         PetStatus fromStatus = pet.getStatus();
         pet.signOffByVet();
         Pet savedPet = petRepository.save(pet);
 
-        recordStatusChange(petId, fromStatus, PetStatus.AVAILABLE, vetUserId, "Signed off by vet");
+        recordStatusChange(petId, fromStatus, savedPet.getStatus(), vetUserId, "Approved by vet");
 
         // Record vet sign-off metric
         metricsService.recordVetSignOff(true);
@@ -662,19 +653,10 @@ public class PetService {
         Pet pet = petRepository.findByMicrochipId(microchipId)
                 .orElseThrow(() -> new ResourceNotFoundException("Pet", "microchip: " + microchipId));
 
-        // Only check approval for pets that have a rescue org assigned
-        if (pet.getRescueOrgId() != null) {
-            boolean isApproved = vetApprovalService.isVetUserApprovedByRescueOrg(vetUserId, pet.getRescueOrgId());
-            if (!isApproved) {
-                throw new AccessDeniedException(
-                        "You are not approved to verify pets for this rescue organization. " +
-                        "Please contact the rescue organization to request approval.");
-            }
-        }
+        vetRepository.findByUserId(vetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vet profile", "userId: " + vetUserId));
 
-        // Return pet info with canSignOff flag - vet can view pet info regardless of status
-        // but can only sign off when status is PENDING_VET
-        boolean canSignOff = pet.getStatus() == PetStatus.PENDING_VET;
+        boolean canSignOff = pet.isPubliclyVisible() && !pet.isVetApproved();
         List<String> imageUrls = petImageRepository.findByPetIdOrderByDisplayOrder(pet.getId())
                 .stream()
                 .map(img -> storageService.getPublicUrl(img.getS3Key()))
@@ -729,28 +711,40 @@ public class PetService {
     public PetDto signOffByVetWithValidation(UUID petId, UUID vetUserId, VetSignOffRequest request) {
         Pet pet = findPetOrThrow(petId);
 
-        // Verify the vet is approved by this pet's rescue org
-        if (pet.getRescueOrgId() != null) {
-            boolean isApproved = vetApprovalService.isVetUserApprovedByRescueOrg(vetUserId, pet.getRescueOrgId());
-            if (!isApproved) {
-                throw new AccessDeniedException(
-                        "You are not approved to verify pets for this rescue organization. " +
-                        "Please contact the rescue organization to request approval.");
-            }
-        }
-
-        // Validate health requirements
-        if (!Boolean.TRUE.equals(request.isNeutered())) {
-            throw new InvalidStatusTransitionException("Pet must be neutered before sign-off");
-        }
-        if (!Boolean.TRUE.equals(request.isVaccinated())) {
-            throw new InvalidStatusTransitionException("Pet must be vaccinated before sign-off");
-        }
-        if (!Boolean.TRUE.equals(request.isHealthy())) {
-            throw new InvalidStatusTransitionException("Pet must be healthy before sign-off");
-        }
+        vetRepository.findByUserId(vetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vet profile", "userId: " + vetUserId));
 
         return signOffByVet(petId, vetUserId, request);
+    }
+
+    /**
+     * Record a vet approval badge for a listed pet.
+     * Any registered vet with a profile can approve. Listing does not depend on this.
+     */
+    public PetDto approveByVet(UUID petId, UUID vetUserId) {
+        VetSignOffRequest request = new VetSignOffRequest(true, true, true, "Approved by registered vet");
+        return signOffByVet(petId, vetUserId, request);
+    }
+
+    /**
+     * Record a rescue approval badge for a listed pet.
+     * Any registered rescue with a profile can approve. Listing does not depend on this.
+     */
+    public PetDto approveByRescueOrg(UUID petId, UUID rescueUserId) {
+        Pet pet = findPetOrThrow(petId);
+        if (!pet.isPubliclyVisible()) {
+            throw new InvalidStatusTransitionException("Pet is not listed for approval");
+        }
+
+        RescueOrganization rescueOrg = rescueOrganizationRepository.findByUserId(rescueUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("Rescue organization profile not found"));
+
+        pet.assignRescueOrgIfMissing(rescueOrg.getId());
+        pet.approveByRescue();
+        Pet savedPet = petRepository.save(pet);
+
+        recordStatusChange(petId, pet.getStatus(), savedPet.getStatus(), rescueUserId, "Approved by rescue");
+        return toPetDtoWithImages(savedPet);
     }
 
     /**

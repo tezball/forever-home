@@ -17,17 +17,28 @@ public enum PetStatus {
     WITHDRAWN,
     ON_HOLD;
 
-    private static final Set<PetStatus> PUBLICLY_VISIBLE = EnumSet.of(AVAILABLE, IN_PROGRESS, ON_HOLD);
+    private static final Set<PetStatus> PUBLICLY_VISIBLE = EnumSet.of(
+            DRAFT, PENDING_RESCUE, PENDING_VET, AVAILABLE, IN_PROGRESS, ON_HOLD);
+    private static final Set<PetStatus> OPEN_FOR_APPLICATIONS = EnumSet.of(
+            DRAFT, PENDING_RESCUE, PENDING_VET, AVAILABLE);
     private static final Set<PetStatus> EDITABLE = EnumSet.of(DRAFT, PENDING_RESCUE, PENDING_VET, AVAILABLE);
     private static final Set<PetStatus> TERMINAL = EnumSet.of(ADOPTED);
 
     /**
      * Checks if pets with this status are visible to the public.
-     * Only AVAILABLE, IN_PROGRESS, and ON_HOLD pets are publicly visible.
+     * Owner posts stay listed without rescue or vet approval.
      * @return true if publicly visible
      */
     public boolean isPubliclyVisible() {
         return PUBLICLY_VISIBLE.contains(this);
+    }
+
+    /**
+     * Checks if adopters can apply while the post is listed.
+     * Approval badges are not required.
+     */
+    public boolean isOpenForApplications() {
+        return OPEN_FOR_APPLICATIONS.contains(this);
     }
 
     /**
@@ -59,9 +70,9 @@ public enum PetStatus {
         }
 
         return switch (this) {
-            case DRAFT -> target == PENDING_RESCUE;
-            case PENDING_RESCUE -> target == PENDING_VET || target == DRAFT;
-            case PENDING_VET -> target == AVAILABLE || target == PENDING_RESCUE;
+            case DRAFT -> target == PENDING_RESCUE || target == IN_PROGRESS;
+            case PENDING_RESCUE -> target == PENDING_VET || target == DRAFT || target == IN_PROGRESS;
+            case PENDING_VET -> target == AVAILABLE || target == PENDING_RESCUE || target == IN_PROGRESS;
             case AVAILABLE -> target == IN_PROGRESS || target == ON_HOLD;
             case IN_PROGRESS -> target == ADOPTED || target == AVAILABLE;
             case ON_HOLD -> target == AVAILABLE;

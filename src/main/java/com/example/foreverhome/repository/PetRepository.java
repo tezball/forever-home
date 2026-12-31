@@ -34,7 +34,7 @@ public interface PetRepository extends CrudRepository<Pet, UUID> {
 
     @Query("""
         SELECT * FROM pets
-        WHERE status = 'AVAILABLE'
+        WHERE status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD')
           AND (:species IS NULL OR species = :species)
           AND (:size IS NULL OR size = :size)
           AND (:sex IS NULL OR sex = :sex)
@@ -50,7 +50,7 @@ public interface PetRepository extends CrudRepository<Pet, UUID> {
             @Param("maxAge") Integer maxAge
     );
 
-    @Query("SELECT * FROM pets WHERE status IN ('AVAILABLE', 'IN_PROGRESS', 'ON_HOLD') ORDER BY created_at DESC")
+    @Query("SELECT * FROM pets WHERE status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD') ORDER BY created_at DESC")
     List<Pet> findAllPubliclyVisible();
 
     @Query("SELECT * FROM pets WHERE rescue_org_id = :rescueOrgId AND status = :status")
@@ -84,11 +84,17 @@ public interface PetRepository extends CrudRepository<Pet, UUID> {
      */
     record RescueOrgPetCount(UUID rescueOrgId, long petCount) {}
 
-    @Query("SELECT * FROM pets WHERE status = 'AVAILABLE' ORDER BY created_at DESC LIMIT :limit")
+    @Query("SELECT * FROM pets WHERE status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD') ORDER BY created_at DESC LIMIT :limit")
     List<Pet> findFeaturedPets(@Param("limit") int limit);
 
-    @Query("SELECT * FROM pets WHERE status = 'AVAILABLE' ORDER BY created_at DESC LIMIT :limit OFFSET :offset")
+    @Query("SELECT * FROM pets WHERE status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD') ORDER BY created_at DESC LIMIT :limit OFFSET :offset")
     List<Pet> findFeaturedPetsPageable(@Param("limit") int limit, @Param("offset") int offset);
+
+    @Query("SELECT COUNT(*) FROM pets WHERE status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD')")
+    long countPubliclyVisible();
+
+    @Query("SELECT * FROM pets WHERE vet_approved = false AND status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD') ORDER BY created_at DESC")
+    List<Pet> findListedPetsAwaitingVetApproval();
 
     @Query("SELECT * FROM pets WHERE status = :status AND rescue_org_id IN (:rescueOrgIds) ORDER BY created_at DESC")
     List<Pet> findByStatusAndRescueOrgIdIn(@Param("status") PetStatus status, @Param("rescueOrgIds") List<UUID> rescueOrgIds);
@@ -103,7 +109,7 @@ public interface PetRepository extends CrudRepository<Pet, UUID> {
     // Paginated queries
     @Query("""
         SELECT * FROM pets
-        WHERE status = 'AVAILABLE'
+        WHERE status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD')
           AND (:species IS NULL OR species = :species)
           AND (:size IS NULL OR size = :size)
           AND (:sex IS NULL OR sex = :sex)
@@ -124,7 +130,7 @@ public interface PetRepository extends CrudRepository<Pet, UUID> {
 
     @Query("""
         SELECT COUNT(*) FROM pets
-        WHERE status = 'AVAILABLE'
+        WHERE status IN ('DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE', 'IN_PROGRESS', 'ON_HOLD')
           AND (:species IS NULL OR species = :species)
           AND (:size IS NULL OR size = :size)
           AND (:sex IS NULL OR sex = :sex)

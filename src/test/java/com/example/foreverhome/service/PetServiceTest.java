@@ -205,14 +205,14 @@ class PetServiceTest {
             pet1.markModerated(ModerationStatus.APPROVED, null);
             pet1.signOffByVet();
 
-            when(petRepository.findByStatus(PetStatus.AVAILABLE)).thenReturn(List.of(pet1));
+            when(petRepository.findAllPubliclyVisible()).thenReturn(List.of(pet1));
 
             // When
             List<PetDto> result = petService.getAvailablePets();
 
             // Then
             assertThat(result).hasSize(1);
-            verify(petRepository).findByStatus(PetStatus.AVAILABLE);
+            verify(petRepository).findAllPubliclyVisible();
         }
     }
 
@@ -351,6 +351,62 @@ class PetServiceTest {
 
             // Then
             assertThat(result.status()).isEqualTo(PetStatus.PENDING_VET);
+            assertThat(result.rescueApproved()).isTrue();
+        }
+    }
+
+    @Nested
+    @DisplayName("approval badges")
+    class ApprovalBadges {
+
+        @Test
+        @DisplayName("draft pet can be approved by a registered rescue without changing listing")
+        void draftPetCanBeApprovedByRescue() {
+            UUID petId = UUID.randomUUID();
+            UUID rescueUserId = UUID.randomUUID();
+            UUID rescueOrgId = UUID.randomUUID();
+            Pet pet = createTestPet();
+            RescueOrganization rescueOrg = createTestRescueOrg(rescueUserId, rescueOrgId, false);
+
+            when(petRepository.findById(petId)).thenReturn(Optional.of(pet));
+            when(rescueOrganizationRepository.findByUserId(rescueUserId)).thenReturn(Optional.of(rescueOrg));
+            when(petRepository.save(any(Pet.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(petImageRepository.findByPetIdOrderByDisplayOrder(any())).thenReturn(List.of());
+
+            PetDto result = petService.approveByRescueOrg(petId, rescueUserId);
+
+            assertThat(result.status()).isEqualTo(PetStatus.DRAFT);
+            assertThat(result.rescueApproved()).isTrue();
+            assertThat(result.vetApproved()).isFalse();
+        }
+
+        @Test
+        @DisplayName("draft pet can be approved by a registered vet without leaving the listing")
+        void draftPetCanBeApprovedByVet() {
+            UUID petId = UUID.randomUUID();
+            UUID vetUserId = UUID.randomUUID();
+            Pet pet = createTestPet();
+            com.example.foreverhome.domain.profile.Vet vet =
+                    com.example.foreverhome.domain.profile.Vet.create(
+                            vetUserId, "Clinic", "LIC-1", "555-0000", null, "Registered vet", null);
+            try {
+                java.lang.reflect.Field idField = vet.getClass().getDeclaredField("id");
+                idField.setAccessible(true);
+                idField.set(vet, UUID.randomUUID());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+
+            when(petRepository.findById(petId)).thenReturn(Optional.of(pet));
+            when(vetRepository.findByUserId(vetUserId)).thenReturn(Optional.of(vet));
+            when(vetSignOffRepository.existsByPetId(petId)).thenReturn(false);
+            when(petRepository.save(any(Pet.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            PetDto result = petService.approveByVet(petId, vetUserId);
+
+            assertThat(result.status()).isEqualTo(PetStatus.DRAFT);
+            assertThat(result.vetApproved()).isTrue();
+            assertThat(result.rescueApproved()).isFalse();
         }
     }
 

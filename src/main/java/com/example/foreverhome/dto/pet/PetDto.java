@@ -24,81 +24,30 @@ public record PetDto(
         Instant createdAt,
         List<String> imageUrls,
         Boolean canSignOff,
-        String holdReason
+        String holdReason,
+        boolean vetApproved,
+        boolean rescueApproved
 ) {
     public static PetDto from(Pet pet) {
-        return new PetDto(
-                pet.getId(),
-                pet.getName(),
-                pet.getSpecies(),
-                pet.getBreed(),
-                pet.getAge(),
-                pet.getAgeUnit(),
-                pet.getSex(),
-                pet.getSize(),
-                pet.getMicrochipId(),
-                pet.getDescription(),
-                pet.getHealthNotes(),
-                pet.getStatus(),
-                pet.getFosterId(),
-                pet.getRescueOrgId(),
-                pet.getCreatedAt(),
-                List.of(), // Images loaded separately
-                null, // canSignOff only set for vet lookups
-                null  // holdReason populated separately when needed
-        );
+        return from(pet, List.of(), null, null);
     }
 
     public static PetDto from(Pet pet, List<String> imageUrls) {
-        return new PetDto(
-                pet.getId(),
-                pet.getName(),
-                pet.getSpecies(),
-                pet.getBreed(),
-                pet.getAge(),
-                pet.getAgeUnit(),
-                pet.getSex(),
-                pet.getSize(),
-                pet.getMicrochipId(),
-                pet.getDescription(),
-                pet.getHealthNotes(),
-                pet.getStatus(),
-                pet.getFosterId(),
-                pet.getRescueOrgId(),
-                pet.getCreatedAt(),
-                imageUrls,
-                null, // canSignOff only set for vet lookups
-                null  // holdReason populated separately when needed
-        );
+        return from(pet, imageUrls, null, null);
     }
 
     public static PetDto from(Pet pet, List<String> imageUrls, String holdReason) {
-        return new PetDto(
-                pet.getId(),
-                pet.getName(),
-                pet.getSpecies(),
-                pet.getBreed(),
-                pet.getAge(),
-                pet.getAgeUnit(),
-                pet.getSex(),
-                pet.getSize(),
-                pet.getMicrochipId(),
-                pet.getDescription(),
-                pet.getHealthNotes(),
-                pet.getStatus(),
-                pet.getFosterId(),
-                pet.getRescueOrgId(),
-                pet.getCreatedAt(),
-                imageUrls,
-                null, // canSignOff only set for vet lookups
-                holdReason
-        );
+        return from(pet, imageUrls, null, holdReason);
     }
 
     /**
      * Create a PetDto with canSignOff flag for vet lookups.
      */
     public static PetDto fromForVet(Pet pet, List<String> imageUrls, boolean canSignOff) {
+        return from(pet, imageUrls, canSignOff, null);
+    }
+
+    private static PetDto from(Pet pet, List<String> imageUrls, Boolean canSignOff, String holdReason) {
         return new PetDto(
                 pet.getId(),
                 pet.getName(),
@@ -117,7 +66,9 @@ public record PetDto(
                 pet.getCreatedAt(),
                 imageUrls,
                 canSignOff,
-                null  // holdReason not needed for vet lookups
+                holdReason,
+                pet.isVetApproved(),
+                pet.isRescueApproved()
         );
     }
 }

@@ -118,6 +118,15 @@ public class PetController {
         return ResponseEntity.ok(pet);
     }
 
+    @PostMapping("/{id}/rescue-approve")
+    @PreAuthorize("hasRole('RESCUE_ORG')")
+    public ResponseEntity<PetDto> approveByRescue(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        PetDto pet = petService.approveByRescueOrg(id, principal.userId());
+        return ResponseEntity.ok(pet);
+    }
+
     @PostMapping("/{id}/accept")
     @PreAuthorize("hasRole('RESCUE_ORG')")
     public ResponseEntity<PetDto> acceptByRescue(

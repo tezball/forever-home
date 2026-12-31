@@ -56,21 +56,21 @@ class PetStatusTest {
         }
 
         @Test
-        @DisplayName("DRAFT status should not be publicly visible")
-        void draftShouldNotBePubliclyVisible() {
-            assertThat(PetStatus.DRAFT.isPubliclyVisible()).isFalse();
+        @DisplayName("DRAFT status should be publicly visible")
+        void draftShouldBePubliclyVisible() {
+            assertThat(PetStatus.DRAFT.isPubliclyVisible()).isTrue();
         }
 
         @Test
-        @DisplayName("PENDING_RESCUE status should not be publicly visible")
-        void pendingRescueShouldNotBePubliclyVisible() {
-            assertThat(PetStatus.PENDING_RESCUE.isPubliclyVisible()).isFalse();
+        @DisplayName("PENDING_RESCUE status should be publicly visible")
+        void pendingRescueShouldBePubliclyVisible() {
+            assertThat(PetStatus.PENDING_RESCUE.isPubliclyVisible()).isTrue();
         }
 
         @Test
-        @DisplayName("PENDING_VET status should not be publicly visible")
-        void pendingVetShouldNotBePubliclyVisible() {
-            assertThat(PetStatus.PENDING_VET.isPubliclyVisible()).isFalse();
+        @DisplayName("PENDING_VET status should be publicly visible")
+        void pendingVetShouldBePubliclyVisible() {
+            assertThat(PetStatus.PENDING_VET.isPubliclyVisible()).isTrue();
         }
 
         @Test

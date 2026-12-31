@@ -49,6 +49,7 @@ export function PetDetailPage() {
   const [activeApplicationCount, setActiveApplicationCount] = useState(0);
   const [applicationSuccess, setApplicationSuccess] = useState(false);
   const [rescueOrg, setRescueOrg] = useState<RescueOrganization | null>(null);
+  const [approving, setApproving] = useState(false);
 
   useEffect(() => {
     fetchPet();
@@ -120,6 +121,34 @@ export function PetDetailPage() {
 
   const [applyError, setApplyError] = useState('');
 
+  const handleVetApprove = async () => {
+    if (!pet) return;
+    setApproving(true);
+    setError('');
+    try {
+      await apiClient.post(`/vet/pets/${pet.id}/approve`);
+      await fetchPet();
+    } catch {
+      setError('Failed to record vet approval');
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const handleRescueApprove = async () => {
+    if (!pet) return;
+    setApproving(true);
+    setError('');
+    try {
+      await apiClient.post(`/pets/${pet.id}/rescue-approve`);
+      await fetchPet();
+    } catch {
+      setError('Failed to record rescue approval');
+    } finally {
+      setApproving(false);
+    }
+  };
+
   const handleApply = async () => {
     setApplying(true);
     setApplyError('');
@@ -164,7 +193,8 @@ export function PetDetailPage() {
   if (!pet) return null;
 
   const isAdopter = isAuthenticated && user?.role === 'ADOPTER';
-  const canApply = isAdopter && pet.status === 'AVAILABLE' && !hasApplied && activeApplicationCount < MAX_ACTIVE_APPLICATIONS;
+  const openForApplications = ['DRAFT', 'PENDING_RESCUE', 'PENDING_VET', 'AVAILABLE'].includes(pet.status);
+  const canApply = isAdopter && openForApplications && !hasApplied && activeApplicationCount < MAX_ACTIVE_APPLICATIONS;
   const atApplicationLimit = isAdopter && activeApplicationCount >= MAX_ACTIVE_APPLICATIONS;
 
   return (
@@ -220,6 +250,38 @@ export function PetDetailPage() {
           <span className={`status-badge ${statusClasses[pet.status]} mb-6`}>
             {statusLabels[pet.status]}
           </span>
+
+          <div className="flex flex-wrap gap-2 mb-6">
+            {pet.vetApproved && (
+              <span className="inline-flex items-center px-2.5 py-1 rounded text-xs font-medium bg-blue-100 text-blue-900">
+                Vet approved
+              </span>
+            )}
+            {pet.rescueApproved && (
+              <span className="inline-flex items-center px-2.5 py-1 rounded text-xs font-medium bg-emerald-100 text-emerald-900">
+                Rescue approved
+              </span>
+            )}
+          </div>
+
+          {error && pet && (
+            <p className="text-error-500 mb-4">{error}</p>
+          )}
+
+          {user?.role === 'VET' && !pet.vetApproved && pet.status !== 'ADOPTED' && pet.status !== 'WITHDRAWN' && (
+            <div className="mb-6">
+              <Button variant="primary" loading={approving} onClick={handleVetApprove}>
+                Approve as vet
+              </Button>
+            </div>
+          )}
+          {user?.role === 'RESCUE_ORG' && !pet.rescueApproved && pet.status !== 'ADOPTED' && pet.status !== 'WITHDRAWN' && (
+            <div className="mb-6">
+              <Button variant="primary" loading={approving} onClick={handleRescueApprove}>
+                Approve as rescue
+              </Button>
+            </div>
+          )}
 
           {/* Quick Info */}
           <div className="grid grid-cols-3 gap-4 my-6 p-4 bg-secondary-50 rounded-lg">
@@ -330,7 +392,7 @@ export function PetDetailPage() {
             )}
 
             {/* At application limit */}
-            {isAdopter && !hasApplied && atApplicationLimit && pet.status === 'AVAILABLE' && (
+            {isAdopter && !hasApplied && atApplicationLimit && openForApplications && (
               <div className="text-center p-4 bg-warning-50 border border-warning-200 rounded-lg">
                 <div className="flex items-center justify-center gap-2 text-warning-700 mb-2">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -352,7 +414,7 @@ export function PetDetailPage() {
             )}
 
             {/* Not authenticated */}
-            {pet.status === 'AVAILABLE' && !isAuthenticated && (
+            {openForApplications && !isAuthenticated && (
               <div className="text-center">
                 <p className="text-gray-600 mb-4">Sign in to apply for adoption</p>
                 <Link to="/login">
@@ -364,7 +426,7 @@ export function PetDetailPage() {
             )}
 
             {/* Authenticated but not an adopter */}
-            {pet.status === 'AVAILABLE' && isAuthenticated && user?.role !== 'ADOPTER' && (
+            {openForApplications && isAuthenticated && user?.role !== 'ADOPTER' && (
               <div className="text-center p-4 bg-secondary-100 rounded-lg">
                 <p className="text-gray-600">
                   To apply for adoption, you need an adopter account.{' '}
@@ -376,7 +438,7 @@ export function PetDetailPage() {
             )}
 
             {/* Pet not available */}
-            {pet.status !== 'AVAILABLE' && (
+            {!openForApplications && (
               <div className="text-center p-4 bg-secondary-100 rounded-lg">
                 <p className="text-gray-600">
                   This pet is currently not available for adoption.

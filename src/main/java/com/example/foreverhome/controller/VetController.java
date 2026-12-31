@@ -82,6 +82,14 @@ public class VetController {
      * Sign off on a pet's health verification, making it available for adoption.
      * The vet must be approved by the pet's rescue organization.
      */
+    @PostMapping("/pets/{petId}/approve")
+    public ResponseEntity<PetDto> approvePet(
+            @PathVariable UUID petId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        PetDto pet = petService.approveByVet(petId, principal.userId());
+        return ResponseEntity.ok(pet);
+    }
+
     @PostMapping("/pets/{petId}/sign-off")
     public ResponseEntity<PetDto> signOffPet(
             @PathVariable UUID petId,

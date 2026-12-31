@@ -360,12 +360,19 @@ public class TestDataSeeder implements CommandLineRunner {
 
         String imageFile = getBreedImageFile(breed);
 
+        boolean vetApproved = List.of("AVAILABLE", "IN_PROGRESS", "ON_HOLD", "ADOPTED", "WITHDRAWN").contains(status);
+        boolean rescueApproved = rescueOrgId != null
+                && List.of("PENDING_VET", "AVAILABLE", "IN_PROGRESS", "ON_HOLD", "ADOPTED", "WITHDRAWN").contains(status);
         jdbcTemplate.update("""
             INSERT INTO pets (id, name, species, breed, age, age_unit, sex, size, description, microchip_id,
-                status, foster_id, rescue_org_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                status, foster_id, rescue_org_id, created_at, updated_at, vet_approved, rescue_approved,
+                vet_approved_at, rescue_approved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, ?,
+                CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE NULL END,
+                CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE NULL END)
             """,
-            petId, name, species, breed, age, ageUnit, sex, size, description, microchip, status, fosterId, rescueOrgId);
+            petId, name, species, breed, age, ageUnit, sex, size, description, microchip, status, fosterId, rescueOrgId,
+            vetApproved, rescueApproved, vetApproved, rescueApproved);
 
         petSeeds.add(new PetSeed(petId, microchip, species, imageFile));
         return petId;

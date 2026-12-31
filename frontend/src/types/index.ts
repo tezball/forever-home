@@ -83,6 +83,8 @@ export interface Pet {
   imageUrls: string[];
   canSignOff?: boolean;
   holdReason?: string | null;
+  vetApproved?: boolean;
+  rescueApproved?: boolean;
 }
 
 export interface LoginRequest {

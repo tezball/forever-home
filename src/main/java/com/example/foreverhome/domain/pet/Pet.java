@@ -76,6 +76,18 @@ public class Pet implements Persistable<UUID> {
     @Column("moderation_notes")
     private String moderationNotes;
 
+    @Column("vet_approved")
+    private boolean vetApproved;
+
+    @Column("rescue_approved")
+    private boolean rescueApproved;
+
+    @Column("vet_approved_at")
+    private Instant vetApprovedAt;
+
+    @Column("rescue_approved_at")
+    private Instant rescueApprovedAt;
+
     @Transient
     private boolean isNew = false;
 
@@ -85,7 +97,8 @@ public class Pet implements Persistable<UUID> {
     private Pet(UUID id, String name, Species species, Breed breed, int age, AgeUnit ageUnit,
                 PetSex sex, PetSize size, String description, String microchipId, PetStatus status,
                 UUID fosterId, UUID rescueOrgId, Instant createdAt, Instant updatedAt, String healthNotes,
-                ModerationStatus moderationStatus, Instant moderatedAt, String moderationNotes) {
+                ModerationStatus moderationStatus, Instant moderatedAt, String moderationNotes,
+                boolean vetApproved, boolean rescueApproved, Instant vetApprovedAt, Instant rescueApprovedAt) {
         this.id = id;
         this.name = name;
         this.species = species;
@@ -105,6 +118,10 @@ public class Pet implements Persistable<UUID> {
         this.moderationStatus = moderationStatus;
         this.moderatedAt = moderatedAt;
         this.moderationNotes = moderationNotes;
+        this.vetApproved = vetApproved;
+        this.rescueApproved = rescueApproved;
+        this.vetApprovedAt = vetApprovedAt;
+        this.rescueApprovedAt = rescueApprovedAt;
     }
 
     public static Pet create(String name, Species species, Breed breed, int age, AgeUnit ageUnit,
@@ -133,7 +150,8 @@ public class Pet implements Persistable<UUID> {
         Pet pet = new Pet(UUID.randomUUID(), name.trim(), species, breed, age, ageUnit,
                 sex, size, description, microchipId.trim(), PetStatus.DRAFT,
                 fosterId, null, now, now, healthNotes,
-                ModerationStatus.PENDING, null, null);
+                ModerationStatus.PENDING, null, null,
+                false, false, null, null);
         pet.isNew = true;
         return pet;
     }
@@ -179,7 +197,8 @@ public class Pet implements Persistable<UUID> {
                 null,       // fosterId is null for rescue-created pets
                 rescueOrgId, // rescueOrgId is set at creation
                 now, now, healthNotes,
-                ModerationStatus.PENDING, null, null);
+                ModerationStatus.PENDING, null, null,
+                false, true, null, now);
         pet.isNew = true;
         return pet;
     }
@@ -220,6 +239,10 @@ public class Pet implements Persistable<UUID> {
     public ModerationStatus getModerationStatus() { return moderationStatus; }
     public Instant getModeratedAt() { return moderatedAt; }
     public String getModerationNotes() { return moderationNotes; }
+    public boolean isVetApproved() { return vetApproved; }
+    public boolean isRescueApproved() { return rescueApproved; }
+    public Instant getVetApprovedAt() { return vetApprovedAt; }
+    public Instant getRescueApprovedAt() { return rescueApprovedAt; }
 
     public String getFormattedAge() {
         return ageUnit.formatAge(age);
@@ -259,6 +282,10 @@ public class Pet implements Persistable<UUID> {
         return status.isPubliclyVisible();
     }
 
+    public boolean isOpenForApplications() {
+        return status.isOpenForApplications();
+    }
+
     public boolean isEditable() {
         return status.isEditable();
     }
@@ -293,6 +320,35 @@ public class Pet implements Persistable<UUID> {
 
     public void acceptByRescue() {
         transitionTo(PetStatus.PENDING_VET);
+        approveByRescue();
+    }
+
+    /**
+     * Records a rescue approval for the public badge.
+     * Does not change listing visibility.
+     */
+    public void approveByRescue() {
+        this.rescueApproved = true;
+        this.rescueApprovedAt = Instant.now();
+        this.updatedAt = Instant.now();
+    }
+
+    public void assignRescueOrgIfMissing(UUID rescueOrgId) {
+        validateRequired(rescueOrgId, "rescueOrgId");
+        if (this.rescueOrgId == null) {
+            this.rescueOrgId = rescueOrgId;
+            this.updatedAt = Instant.now();
+        }
+    }
+
+    /**
+     * Records a vet approval for the public badge.
+     * Does not change listing visibility.
+     */
+    public void approveByVet() {
+        this.vetApproved = true;
+        this.vetApprovedAt = Instant.now();
+        this.updatedAt = Instant.now();
     }
 
     public void declineByRescue() {
@@ -301,11 +357,10 @@ public class Pet implements Persistable<UUID> {
     }
 
     public void signOffByVet() {
-        if (isModerationBlocking()) {
-            throw new IllegalStateException(
-                    "Pet cannot become available: moderation status is " + moderationStatus);
+        approveByVet();
+        if (status != PetStatus.AVAILABLE && status.canTransitionTo(PetStatus.AVAILABLE)) {
+            transitionTo(PetStatus.AVAILABLE);
         }
-        transitionTo(PetStatus.AVAILABLE);
     }
 
     public void declineByVet() {

@@ -82,7 +82,9 @@ class PetControllerTest {
                 Instant.now(),
                 List.of("http://example.com/image1.jpg"),
                 null, // canSignOff
-                null  // holdReason
+                null,  // holdReason
+                false,
+                false
         );
     }
 
@@ -139,13 +141,14 @@ class PetControllerTest {
         @DisplayName("should return featured pets")
         void shouldReturnFeaturedPets() {
             List<PetDto> pets = List.of(samplePetDto);
-            when(petService.getFeaturedPets()).thenReturn(pets);
+            PagedResponse<PetDto> pagedResponse = PagedResponse.of(pets, 0, 6, 1);
+            when(petService.getFeaturedPetsPaged(0, 6)).thenReturn(pagedResponse);
 
-            ResponseEntity<List<PetDto>> response = petController.getFeaturedPets();
+            ResponseEntity<PagedResponse<PetDto>> response = petController.getFeaturedPets(0, 6);
 
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-            assertThat(response.getBody()).hasSize(1);
-            verify(petService).getFeaturedPets();
+            assertThat(response.getBody().content()).hasSize(1);
+            verify(petService).getFeaturedPetsPaged(0, 6);
         }
     }
 
@@ -241,7 +244,9 @@ class PetControllerTest {
                     Instant.now(),
                     List.of(),
                     null,
-                    null
+                    null,
+                    false,
+                    false
             );
             when(petService.updatePet(petId, userId, request)).thenReturn(updatedPet);
 
@@ -278,7 +283,9 @@ class PetControllerTest {
                     Instant.now(),
                     List.of(),
                     null,
-                    null
+                    null,
+                    false,
+                    false
             );
             when(petService.submitForReview(petId, userId, rescueOrgId)).thenReturn(submittedPet);
 
@@ -319,7 +326,9 @@ class PetControllerTest {
                     Instant.now(),
                     List.of(),
                     null,
-                    null
+                    null,
+                    false,
+                    false
             );
             when(petService.acceptByRescue(petId, rescueOrgId, userId)).thenReturn(acceptedPet);
 
@@ -372,7 +381,9 @@ class PetControllerTest {
                     Instant.now(),
                     List.of(),
                     null,
-                    null
+                    null,
+                    false,
+                    false
             );
             when(petService.declineByRescue(petId, rescueOrgId, userId, "Does not meet our criteria")).thenReturn(declinedPet);
 
@@ -408,7 +419,9 @@ class PetControllerTest {
                     Instant.now(),
                     List.of(),
                     null,
-                    null
+                    null,
+                    false,
+                    false
             );
             when(petService.withdrawPet(petId, userId)).thenReturn(withdrawnPet);
 

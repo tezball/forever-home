@@ -382,7 +382,9 @@ class VetControllerTest {
                 Instant.now(),
                 List.of(),
                 true,
-                null
+                null,
+                false,
+                false
         );
     }
 
